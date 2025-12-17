@@ -1,0 +1,8 @@
+.Rhistory
+.RData
+.ipynb_checkpoints/
+data/
+*.csv
+*.tsv
+*.xlsx
+*.sav

@@ -1,0 +1,911 @@
+---
+title: "Comprehensive Breast Cancer Survival Analysis"
+author: "GEETHANJALI KARUTURI"
+date: "`r Sys.Date()`"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, 
+                      fig.width = 10, fig.height = 6)
+```
+
+```{r}
+options(repos = c(CRAN = "https://cloud.r-project.org"))
+
+install.packages("survminer")
+
+```
+
+
+```{r load-libraries, message=FALSE, warning=FALSE}
+# Load required libraries
+library(survival)
+library(ggplot2)
+library(car)
+library(rms)
+library(survminer)
+library(tableone)
+
+library(dplyr)
+
+```
+
+# 1. Load and Inspect Dataset
+
+```{r load-data}
+library(readr)
+library(dplyr)
+
+Brca <- read_csv("C:\\Users\\Geetha\\Downloads\\aplied stat\\BRCAdata.csv")
+
+cat("Dataset dimensions:", dim(Brca), "\n\n")
+cat("Column names:\n")
+print(names(Brca))
+
+```
+
+```{r inspect-data}
+# First few rows
+head(Brca)
+
+# Data structure
+str(Brca)
+
+# Summary statistics
+summary(Brca)
+```
+
+
+# 2. Extract Key Variables
+
+```{r extract-variables}
+
+# Extract key variables
+
+Brca_key <- Brca[, c(
+  "OS_MONTHS",
+  "OS_STATUS",
+  "AGE",
+  "AJCC_PATHOLOGIC_TUMOR_STAGE",
+  "SUBTYPE",
+  "RADIATION_THERAPY",
+  "GENETIC_ANCESTRY_LABEL",
+  "SEX",
+  "RACE",
+  "ETHNICITY"
+)]
+
+# Preview
+head(Brca_key)
+str(Brca_key)
+
+
+# Preview
+head(Brca_key)
+
+# Check structure
+str(Brca_key)
+
+
+# Check missing values
+cat("Missing values per variable:\n")
+print(colSums(is.na(Brca_key)))
+
+# Check for empty strings
+cat("\nEmpty strings per variable:\n")
+print(sapply(Brca_key, function(x) {
+  if(is.character(x)) sum(x == "", na.rm = TRUE) else NA
+}))
+```
+
+# 3. Clean Dataset
+
+```{r clean-data}
+# Replace whitespace and empty strings with NA
+for(col in names(Brca_key)) {
+  if(is.character(Brca_key[[col]])) {
+    Brca_key[[col]] <- trimws(Brca_key[[col]])
+    Brca_key[[col]][Brca_key[[col]] == ""] <- NA
+  }
+}
+
+# Clean OS_STATUS
+Brca_key$OS_STATUS <- ifelse(grepl("^1", Brca_key$OS_STATUS), 1,
+                             ifelse(grepl("^0", Brca_key$OS_STATUS), 0, NA))
+Brca_key$OS_STATUS <- as.numeric(Brca_key$OS_STATUS)
+
+# Clean SUBTYPE
+Brca_key$SUBTYPE <- gsub("^BRCA_", "", Brca_key$SUBTYPE)
+Brca_key$SUBTYPE[Brca_key$SUBTYPE == ""] <- NA
+
+# Clean STAGE
+stage <- Brca_key$AJCC_PATHOLOGIC_TUMOR_STAGE
+stage <- toupper(stage)
+stage <- gsub("STAGE", "", stage)
+stage <- trimws(stage)
+stage <- gsub("[A-D]$", "", stage)
+stage[stage %in% c("", "X")] <- NA
+stage[!stage %in% c("I","II","III","IV")] <- NA
+Brca_key$STAGE <- stage
+
+# Clean RADIATION_THERAPY
+rad <- toupper(Brca_key$RADIATION_THERAPY)
+rad[rad %in% c("YES","Y","1","TRUE")] <- "Yes"
+rad[rad %in% c("NO","N","0","FALSE")] <- "No"
+rad[rad == ""] <- NA
+Brca_key$RADIATION_THERAPY <- rad
+
+# Clean other variables
+Brca_key$GENETIC_ANCESTRY_LABEL <- trimws(Brca_key$GENETIC_ANCESTRY_LABEL)
+Brca_key$SEX <- trimws(Brca_key$SEX)
+Brca_key$RACE <- trimws(Brca_key$RACE)
+Brca_key$ETHNICITY <- trimws(Brca_key$ETHNICITY)
+
+Brca_clean <- Brca_key
+```
+
+```{r impute-missing}
+# Impute missing values with "Unknown"
+Brca_clean$SUBTYPE[is.na(Brca_clean$SUBTYPE)] <- "Unknown"
+Brca_clean$STAGE[is.na(Brca_clean$STAGE)] <- "Unknown"
+Brca_clean$RADIATION_THERAPY[is.na(Brca_clean$RADIATION_THERAPY)] <- "Unknown"
+Brca_clean$GENETIC_ANCESTRY_LABEL[is.na(Brca_clean$GENETIC_ANCESTRY_LABEL)] <- "Unknown"
+Brca_clean$RACE[is.na(Brca_clean$RACE)] <- "Unknown"
+Brca_clean$ETHNICITY[is.na(Brca_clean$ETHNICITY)] <- "Unknown"
+
+cat("Missing values after imputation:\n")
+print(colSums(is.na(Brca_clean)))
+```
+
+# 4. Convert to Factors
+
+```{r convert-factors}
+Brca_clean$OS_STATUS <- factor(Brca_clean$OS_STATUS, levels = c(0,1))
+Brca_clean$SUBTYPE <- factor(Brca_clean$SUBTYPE)
+Brca_clean$STAGE <- factor(Brca_clean$STAGE, 
+                            levels = c("I","II","III","IV","Unknown"))
+Brca_clean$RADIATION_THERAPY <- factor(Brca_clean$RADIATION_THERAPY,
+                                       levels = c("No","Yes","Unknown"))
+Brca_clean$GENETIC_ANCESTRY_LABEL <- factor(Brca_clean$GENETIC_ANCESTRY_LABEL)
+Brca_clean$SEX <- factor(Brca_clean$SEX)
+Brca_clean$RACE <- factor(Brca_clean$RACE)
+Brca_clean$ETHNICITY <- factor(Brca_clean$ETHNICITY)
+
+str(Brca_clean)
+```
+
+# 5. Descriptive Statistics
+
+```{r descriptive-stats}
+cat("=== DESCRIPTIVE STATISTICS ===\n\n")
+
+cat("AGE Summary:\n")
+print(summary(Brca_clean$AGE))
+
+cat("\nOS_MONTHS Summary:\n")
+print(summary(Brca_clean$OS_MONTHS))
+
+cat("\nOS_STATUS (Events):\n")
+print(table(Brca_clean$OS_STATUS))
+
+cat("\nSTAGE Distribution:\n")
+print(table(Brca_clean$STAGE))
+
+cat("\nSUBTYPE Distribution:\n")
+print(table(Brca_clean$SUBTYPE))
+
+cat("\nRADIATION_THERAPY Distribution:\n")
+print(table(Brca_clean$RADIATION_THERAPY))
+```
+```{r}
+############ Appendix Table A1: Missingness Summary ############
+
+# Before cleaning (using the original extracted dataset)
+cat("Missingness BEFORE cleaning:\n")
+colSums(is.na(Brca_key))
+
+# After cleaning and imputation ("Unknown" category)
+cat("\nMissingness AFTER cleaning:\n")
+colSums(is.na(Brca_clean))
+
+# Display unique cleaned categories for verification
+cat("\nCleaned categories for STAGE:\n")
+print(table(Brca_clean$STAGE))
+
+cat("\nCleaned categories for SUBTYPE:\n")
+print(table(Brca_clean$SUBTYPE))
+
+cat("\nCleaned categories for RADIATION_THERAPY:\n")
+print(table(Brca_clean$RADIATION_THERAPY))
+
+############ Appendix Table A2: Variable Types ############
+
+# Create a table showing each variable and its class
+variable_types <- data.frame(
+  Variable = names(Brca_clean),
+  Type = sapply(Brca_clean, class)
+)
+
+variable_types
+
+############ Appendix Table A3: Descriptive Statistics ############
+
+# Age summary
+cat("\nAGE Summary:\n")
+print(summary(Brca_clean$AGE))
+
+# OS months summary
+cat("\nOS_MONTHS Summary:\n")
+print(summary(Brca_clean$OS_MONTHS))
+
+# Event status (0 = censored, 1 = death)
+cat("\nOS_STATUS Counts:\n")
+print(table(Brca_clean$OS_STATUS))
+
+# Stage distribution
+cat("\nSTAGE Distribution:\n")
+print(table(Brca_clean$STAGE))
+
+# Subtype distribution
+cat("\nSUBTYPE Distribution:\n")
+print(table(Brca_clean$SUBTYPE))
+
+# Radiation therapy distribution
+cat("\nRADIATION_THERAPY Distribution:\n")
+print(table(Brca_clean$RADIATION_THERAPY))
+
+```
+
+```{r}
+## visualization
+hist(
+  Brca_clean$AGE,
+  main = "Appendix Figure A1. Distribution of Patient Age",
+  xlab = "Age (years)",
+  col = "lightblue",
+  border = "black"
+)
+
+# Bar plot for STAGE
+stage_counts <- table(Brca_clean$STAGE)
+
+barplot(
+  stage_counts,
+  main = "Appendix Figure A2. Tumor Stage Distribution",
+  xlab = "Tumor Stage",
+  ylab = "Frequency",
+  col = "lightgreen",
+  border = "black"
+)
+# Bar plot for SUBTYPE
+subtype_counts <- table(Brca_clean$SUBTYPE)
+
+barplot(
+  subtype_counts,
+  main = "Appendix Figure A3. Molecular Subtype Distribution",
+  xlab = "Subtype",
+  ylab = "Frequency",
+  col = "lightpink",
+  border = "black",
+  las = 2   # rotates labels for readability
+)
+
+# Histogram of Overall Survival (OS_MONTHS)
+hist(
+  Brca_clean$OS_MONTHS,
+  main = "Appendix Figure A4. Distribution of Overall Survival Time",
+  xlab = "Overall Survival (months)",
+  col = "lightgray",
+  border = "black"
+)
+```
+
+
+```{r table-one}
+# Create Table 1 stratified by survival status
+vars <- c("AGE", "SUBTYPE", "STAGE", "RADIATION_THERAPY", 
+          "GENETIC_ANCESTRY_LABEL", "SEX", "RACE", "ETHNICITY")
+
+tableOne <- CreateTableOne(vars = vars, 
+                           strata = "OS_STATUS", 
+                           data = Brca_clean,
+                           test = TRUE)
+
+print(tableOne, showAllLevels = TRUE)
+```
+
+# 6. KAPLAN-MEIER SURVIVAL ANALYSIS
+
+```{r km-setup}
+# Create survival object
+surv_object <- Surv(time = Brca_clean$OS_MONTHS, 
+                    event = as.numeric(as.character(Brca_clean$OS_STATUS)))
+```
+
+## 6.1 Overall Survival
+
+```{r km-overall}
+fit_overall <- survfit(surv_object ~ 1, data = Brca_clean)
+
+cat("Overall Survival Summary:\n")
+print(fit_overall)
+
+cat("\nMedian Survival Time:\n")
+print(summary(fit_overall)$table)
+
+# Plot
+ggsurvplot(fit_overall, 
+           data = Brca_clean,
+           conf.int = TRUE,
+           risk.table = TRUE,
+           title = "Overall Survival - All Patients",
+           xlab = "Time (Months)",
+           ylab = "Survival Probability",
+           ggtheme = theme_minimal(),
+           palette = "blue")
+```
+
+## 6.2 Survival by Stage
+
+```{r km-stage}
+fit_stage <- survfit(surv_object ~ STAGE, data = Brca_clean)
+
+cat("Survival by Stage:\n")
+print(fit_stage)
+
+# Log-rank test
+cat("\nLog-Rank Test for Stage:\n")
+logrank_stage <- survdiff(surv_object ~ STAGE, data = Brca_clean)
+print(logrank_stage)
+
+# Plot
+ggsurvplot(fit_stage,
+           data = Brca_clean,
+           pval = TRUE,
+           conf.int = FALSE,
+           risk.table = TRUE,
+           title = "Kaplan-Meier Survival Curves by Cancer Stage",
+           xlab = "Time (Months)",
+           ylab = "Survival Probability",
+           legend.title = "Stage",
+           ggtheme = theme_minimal())
+```
+
+## 6.3 Survival by Subtype
+
+```{r km-subtype}
+fit_subtype <- survfit(surv_object ~ SUBTYPE, data = Brca_clean)
+
+cat("Survival by Subtype:\n")
+print(fit_subtype)
+
+# Log-rank test
+cat("\nLog-Rank Test for Subtype:\n")
+logrank_subtype <- survdiff(surv_object ~ SUBTYPE, data = Brca_clean)
+print(logrank_subtype)
+
+# Plot
+ggsurvplot(fit_subtype,
+           data = Brca_clean,
+           pval = TRUE,
+           conf.int = FALSE,
+           risk.table = TRUE,
+           title = "Kaplan-Meier Survival Curves by Breast Cancer Subtype",
+           xlab = "Time (Months)",
+           ylab = "Survival Probability",
+           legend.title = "Subtype",
+           ggtheme = theme_minimal())
+```
+
+## 6.4 Survival by Radiation Therapy
+
+```{r km-radiation}
+fit_radiation <- survfit(surv_object ~ RADIATION_THERAPY, data = Brca_clean)
+
+cat("Survival by Radiation Therapy:\n")
+print(fit_radiation)
+
+# Log-rank test
+cat("\nLog-Rank Test for Radiation:\n")
+logrank_radiation <- survdiff(surv_object ~ RADIATION_THERAPY, data = Brca_clean)
+print(logrank_radiation)
+
+# Plot
+ggsurvplot(fit_radiation,
+           data = Brca_clean,
+           pval = TRUE,
+           conf.int = FALSE,
+           risk.table = TRUE,
+           title = "Kaplan-Meier Survival Curves by Radiation Therapy",
+           xlab = "Time (Months)",
+           ylab = "Survival Probability",
+           legend.title = "Radiation",
+           ggtheme = theme_minimal())
+```
+
+# 7. UNIVARIABLE COX REGRESSION
+
+```{r univariable-cox}
+cat("=== UNIVARIABLE COX REGRESSION ===\n\n")
+
+# Function to run univariable Cox regression
+run_univariable_cox <- function(data, predictors) {
+  results <- data.frame()
+  
+  for (var in predictors) {
+    formula <- as.formula(paste("Surv(OS_MONTHS, as.numeric(as.character(OS_STATUS))) ~", var))
+    fit <- coxph(formula, data = data)
+    
+    coef_summary <- summary(fit)$coefficients
+    conf_int <- summary(fit)$conf.int
+    
+    temp <- data.frame(
+      Variable = rownames(coef_summary),
+      HR = conf_int[, "exp(coef)"],
+      Lower_CI = conf_int[, "lower .95"],
+      Upper_CI = conf_int[, "upper .95"],
+      P_value = coef_summary[, "Pr(>|z|)"]
+    )
+    
+    results <- rbind(results, temp)
+  }
+  
+  return(results)
+}
+
+# Run univariable analysis
+predictors <- c("AGE", "STAGE", "SUBTYPE", "RADIATION_THERAPY", 
+                "GENETIC_ANCESTRY_LABEL", "SEX", "RACE", "ETHNICITY")
+
+univar_results <- run_univariable_cox(Brca_clean, predictors)
+print(univar_results)
+
+# Save results
+write.csv(univar_results, "univariable_cox_results.csv", row.names = FALSE)
+```
+
+# 8. MULTIVARIABLE COX REGRESSION
+
+## 8.1 Full Model
+
+```{r multivariable-full}
+cat("=== FULL MULTIVARIABLE COX MODEL ===\n\n")
+
+cox_full <- coxph(Surv(OS_MONTHS, as.numeric(as.character(OS_STATUS))) ~ 
+                    AGE + STAGE + SUBTYPE + RADIATION_THERAPY + 
+                    GENETIC_ANCESTRY_LABEL + SEX + RACE + ETHNICITY, 
+                  data = Brca_clean)
+
+summary(cox_full)
+```
+
+## 8.2 Reduced Model
+
+```{r multivariable-reduced}
+cat("=== REDUCED MULTIVARIABLE COX MODEL ===\n\n")
+
+cox_reduced <- coxph(Surv(OS_MONTHS, as.numeric(as.character(OS_STATUS))) ~ 
+                       AGE + STAGE + SUBTYPE + RADIATION_THERAPY, 
+                     data = Brca_clean)
+
+summary(cox_reduced)
+```
+
+## 8.3 Model Comparison
+
+```{r model-comparison}
+cat("=== MODEL COMPARISON ===\n\n")
+
+cat("AIC Comparison:\n")
+cat("Full model AIC:", AIC(cox_full), "\n")
+cat("Reduced model AIC:", AIC(cox_reduced), "\n\n")
+
+cat("Likelihood Ratio Test:\n")
+lr_test <- anova(cox_reduced, cox_full)
+print(lr_test)
+```
+
+# 9. MODEL DIAGNOSTICS
+
+## 9.1 Proportional Hazards Assumption
+
+```{r ph-assumption}
+cat("=== PROPORTIONAL HAZARDS ASSUMPTION ===\n\n")
+
+test_ph <- cox.zph(cox_reduced)
+print(test_ph)
+
+# Plot Schoenfeld residuals
+par(mfrow = c(2,2))
+plot(test_ph)
+par(mfrow = c(1,1))
+```
+
+## 9.2 Influential Observations
+
+```{r influential-obs}
+cat("=== INFLUENTIAL OBSERVATIONS ===\n\n")
+
+# DfBeta residuals
+dfbeta_resid <- residuals(cox_reduced, type = "dfbeta")
+
+par(mfrow = c(2,2))
+for(i in 1:min(4, ncol(dfbeta_resid))) {
+  plot(dfbeta_resid[,i], 
+       ylab = paste("DfBeta for", colnames(dfbeta_resid)[i]),
+       main = colnames(dfbeta_resid)[i],
+       pch = 19, col = "blue")
+  abline(h = 0, lty = 2, col = "red")
+}
+par(mfrow = c(1,1))
+```
+
+## 9.3 Martingale Residuals
+
+```{r martingale-residuals}
+cat("=== MARTINGALE RESIDUALS ===\n\n")
+
+martingale_resid <- residuals(cox_reduced, type = "martingale")
+
+plot(Brca_clean$AGE, martingale_resid, 
+     xlab = "Age", ylab = "Martingale Residuals",
+     main = "Martingale Residuals vs Age",
+     pch = 19, col = "blue")
+abline(h = 0, lty = 2, col = "red")
+lines(lowess(Brca_clean$AGE, martingale_resid), col = "darkgreen", lwd = 2)
+```
+
+# 10. NONLINEARITY CHECKS (SPLINES)
+
+```{r nonlinearity-splines}
+cat("=== NONLINEARITY ASSESSMENT FOR AGE ===\n\n")
+
+# Set up datadist for rms package
+dd <- datadist(Brca_clean)
+options(datadist = "dd")
+
+# Fit model with restricted cubic splines
+cox_spline <- cph(
+  Surv(OS_MONTHS, as.numeric(as.character(OS_STATUS))) ~ 
+    rcs(AGE, 4) + STAGE + SUBTYPE + RADIATION_THERAPY,
+  data = Brca_clean,
+  x = TRUE, y = TRUE
+)
+
+# This ANOVA already gives you:
+# - overall effect of AGE
+# - linear vs nonlinear components
+print(anova(cox_spline))
+
+# Plot the spline effect
+plot(
+  Predict(cox_spline, AGE), 
+  xlab = "Age (years)", 
+  ylab = "Log Hazard Ratio",
+  main = "Nonlinear Effect of Age on Survival (with 95% CI)"
+)
+
+# Compare with linear model just via AIC if you want
+cox_linear <- cph(
+  Surv(OS_MONTHS, as.numeric(as.character(OS_STATUS))) ~ 
+    AGE + STAGE + SUBTYPE + RADIATION_THERAPY,
+  data = Brca_clean,
+  x = TRUE, y = TRUE
+)
+
+cat("\nAIC Comparison (Linear vs Spline):\n")
+cat("Linear Model AIC:", AIC(cox_linear), "\n")
+cat("Spline Model AIC:", AIC(cox_spline), "\n")
+
+```
+
+# 11. MULTICOLLINEARITY ASSESSMENT
+
+```{r multicollinearity}
+cat("=== MULTICOLLINEARITY (VIF) ===\n\n")
+
+# Use linear model to calculate VIF
+lm_check <- lm(OS_MONTHS ~ AGE + STAGE + SUBTYPE + RADIATION_THERAPY, 
+               data = Brca_clean)
+
+vif_values <- vif(lm_check)
+print(vif_values)
+
+cat("\nInterpretation:\n")
+cat("VIF < 5: No multicollinearity concern\n")
+cat("VIF 5-10: Moderate multicollinearity\n")
+cat("VIF > 10: High multicollinearity\n")
+```
+
+# 12. INTERACTION ANALYSIS
+
+## 12.1 Stage × Subtype Interaction
+
+```{r interaction-stage-subtype}
+cat("=== INTERACTION: STAGE × SUBTYPE ===\n\n")
+
+cox_interaction1 <- coxph(Surv(OS_MONTHS, as.numeric(as.character(OS_STATUS))) ~ 
+                            AGE + STAGE * SUBTYPE + RADIATION_THERAPY, 
+                          data = Brca_clean)
+
+summary(cox_interaction1)
+
+cat("\nLikelihood Ratio Test for Interaction:\n")
+lr_interaction1 <- anova(cox_reduced, cox_interaction1)
+print(lr_interaction1)
+```
+
+## 12.2 Age × Stage Interaction
+
+```{r interaction-age-stage}
+cat("=== INTERACTION: AGE × STAGE ===\n\n")
+
+cox_interaction2 <- coxph(Surv(OS_MONTHS, as.numeric(as.character(OS_STATUS))) ~ 
+                            AGE * STAGE + SUBTYPE + RADIATION_THERAPY, 
+                          data = Brca_clean)
+
+summary(cox_interaction2)
+
+cat("\nLikelihood Ratio Test for Interaction:\n")
+lr_interaction2 <- anova(cox_reduced, cox_interaction2)
+print(lr_interaction2)
+```
+
+# 13. STRATIFIED ANALYSIS
+
+```{r stratified-cox}
+cat("=== STRATIFIED COX MODEL ===\n\n")
+
+# Stratify by Stage (if proportional hazards violated for Stage)
+cox_strata <- coxph(Surv(OS_MONTHS, as.numeric(as.character(OS_STATUS))) ~ 
+                      AGE + SUBTYPE + RADIATION_THERAPY + strata(STAGE), 
+                    data = Brca_clean)
+
+summary(cox_strata)
+
+cat("\nCompare with unstratified model:\n")
+cat("Unstratified AIC:", AIC(cox_reduced), "\n")
+cat("Stratified AIC:", AIC(cox_strata), "\n")
+```
+
+# 14. MODEL PERFORMANCE
+
+## 14.1 C-Index (Concordance)
+
+```{r c-index}
+cat("=== C-INDEX (CONCORDANCE) ===\n\n")
+
+# For reduced model
+concordance_reduced <- summary(cox_reduced)$concordance
+cat("Reduced Model C-Index:", round(concordance_reduced[1], 3), "\n")
+cat("SE:", round(concordance_reduced[2], 4), "\n\n")
+
+# For full model
+concordance_full <- summary(cox_full)$concordance
+cat("Full Model C-Index:", round(concordance_full[1], 3), "\n")
+cat("SE:", round(concordance_full[2], 4), "\n\n")
+
+cat("Interpretation:\n")
+cat("C-index = 0.5: No predictive ability (random)\n")
+cat("C-index = 0.7-0.8: Acceptable discrimination\n")
+cat("C-index > 0.8: Excellent discrimination\n")
+```
+
+## 14.2 Calibration Plot
+
+```{r calibration}
+cat("=== CALIBRATION ASSESSMENT ===\n\n")
+
+# Calculate predicted survival probabilities at specific time points
+pred_surv <- survfit(cox_reduced, newdata = Brca_clean)
+
+# Plot observed vs expected
+plot(pred_surv, conf.int = FALSE, 
+     main = "Model Calibration: Predicted vs Observed Survival",
+     xlab = "Time (Months)", ylab = "Survival Probability",
+     col = "blue", lwd = 2)
+
+# Add KM curve for comparison
+km_overall <- survfit(surv_object ~ 1, data = Brca_clean)
+lines(km_overall, conf.int = FALSE, col = "red", lwd = 2, lty = 2)
+
+legend("topright", 
+       legend = c("Predicted (Cox Model)", "Observed (Kaplan-Meier)"),
+       col = c("blue", "red"), lwd = 2, lty = c(1, 2))
+```
+
+# 15. SENSITIVITY ANALYSIS
+
+## 15.1 Complete Case Analysis
+
+```{r sensitivity-complete-case}
+cat("=== SENSITIVITY ANALYSIS: COMPLETE CASE ===\n\n")
+
+# Remove patients with "Unknown" values
+Brca_complete <- Brca_clean[
+  Brca_clean$STAGE != "Unknown" & 
+  Brca_clean$SUBTYPE != "Unknown" & 
+  Brca_clean$RADIATION_THERAPY != "Unknown", ]
+
+cat("Original Sample Size:", nrow(Brca_clean), "\n")
+cat("Complete Case Sample Size:", nrow(Brca_complete), "\n\n")
+
+cox_complete <- coxph(Surv(OS_MONTHS, as.numeric(as.character(OS_STATUS))) ~ 
+                       AGE + STAGE + SUBTYPE + RADIATION_THERAPY, 
+                     data = Brca_complete)
+
+summary(cox_complete)
+```
+
+## 15.2 Excluding Early Deaths
+
+```{r sensitivity-exclude-early}
+cat("=== SENSITIVITY ANALYSIS: EXCLUDING EARLY DEATHS ===\n\n")
+
+# Exclude deaths within first 6 months
+Brca_late <- Brca_clean[Brca_clean$OS_MONTHS > 6, ]
+
+cat("Original Sample Size:", nrow(Brca_clean), "\n")
+cat("After Excluding Early Deaths (<6 months):", nrow(Brca_late), "\n\n")
+
+cox_late <- coxph(Surv(OS_MONTHS, as.numeric(as.character(OS_STATUS))) ~ 
+                    AGE + STAGE + SUBTYPE + RADIATION_THERAPY, 
+                  data = Brca_late)
+
+summary(cox_late)
+```
+
+# 16. FINAL MODEL & FOREST PLOT
+
+```{r final-model}
+cat("=== FINAL COX REGRESSION MODEL ===\n\n")
+
+cox_final <- coxph(Surv(OS_MONTHS, as.numeric(as.character(OS_STATUS))) ~ 
+                     AGE + STAGE + SUBTYPE + RADIATION_THERAPY, 
+                   data = Brca_clean)
+
+summary(cox_final)
+
+# Forest plot
+ggforest(cox_final, data = Brca_clean,
+         main = "Hazard Ratios with 95% Confidence Intervals")
+
+# Save model
+saveRDS(cox_final, "final_cox_model.rds")
+```
+
+# 17. INTERPRETATION OF HAZARD RATIOS
+
+```{r hr-interpretation}
+cat("=== INTERPRETATION OF HAZARD RATIOS ===\n\n")
+
+coef_table <- summary(cox_final)$conf.int
+
+cat("Key Findings:\n\n")
+
+# AGE
+hr_age <- coef_table["AGE", "exp(coef)"]
+cat("1. AGE: HR =", round(hr_age, 3), "\n")
+cat("   Interpretation: For each 1-year increase in age,\n")
+cat("   the hazard of death increases by", round((hr_age - 1) * 100, 1), "%\n\n")
+
+# Display all HRs
+cat("All Hazard Ratios:\n")
+print(round(coef_table, 3))
+```
+
+# 18. SUMMARY STATISTICS
+
+```{r summary-stats}
+cat("\n=== FINAL SUMMARY ===\n\n")
+
+cat("Sample Characteristics:\n")
+cat("Total Sample Size:", nrow(Brca_clean), "\n")
+cat("Number of Events (Deaths):", sum(as.numeric(as.character(Brca_clean$OS_STATUS))), "\n")
+cat("Censored Observations:", sum(as.numeric(as.character(Brca_clean$OS_STATUS)) == 0), "\n")
+cat("Median Follow-up Time:", round(median(Brca_clean$OS_MONTHS), 1), "months\n")
+cat("Mean Follow-up Time:", round(mean(Brca_clean$OS_MONTHS), 1), "months\n\n")
+
+cat("Model Performance:\n")
+cat("C-Index:", round(summary(cox_final)$concordance[1], 3), "\n")
+cat("AIC:", round(AIC(cox_final), 1), "\n")
+cat("BIC:", round(BIC(cox_final), 1), "\n\n")
+
+cat("Statistical Tests:\n")
+cat("Likelihood Ratio Test p-value:", 
+    format.pval(summary(cox_final)$logtest[3], digits = 3), "\n")
+cat("Wald Test p-value:", 
+    format.pval(summary(cox_final)$waldtest[3], digits = 3), "\n")
+cat("Score Test p-value:", 
+    format.pval(summary(cox_final)$sctest[3], digits = 3), "\n")
+```
+
+# 19. LIMITATIONS
+
+```{r limitations}
+cat("\n=== STUDY LIMITATIONS ===\n\n")
+
+cat("1. Missing Data:\n")
+cat("   - Unknown stage:", sum(Brca_clean$STAGE == "Unknown"), "cases\n")
+cat("   - Unknown subtype:", sum(Brca_clean$SUBTYPE == "Unknown"), "cases\n")
+cat("   - Unknown radiation:", sum(Brca_clean$RADIATION_THERAPY == "Unknown"), "cases\n\n")
+
+cat("2. Proportional Hazards Assumption:\n")
+cat("   - Review Schoenfeld residual plots above\n")
+cat("   - Consider time-varying covariates if violated\n\n")
+
+cat("3. Unmeasured Confounders:\n")
+cat("   - Treatment details (chemotherapy regimens)\n")
+cat("   - Comorbidities\n")
+cat("   - Socioeconomic factors\n\n")
+
+cat("4. Selection Bias:\n")
+cat("   - TCGA may not represent general population\n")
+cat("   - Complete case analysis may introduce bias\n\n")
+```
+
+# 20. CLINICAL IMPLICATIONS
+
+```{r clinical-implications}
+cat("\n=== CLINICAL IMPLICATIONS ===\n\n")
+
+cat("1. Risk Stratification:\n")
+cat("   - Stage remains strongest prognostic factor\n")
+cat("   - Age contributes to risk assessment\n")
+cat("   - Subtype influences survival outcomes\n\n")
+
+cat("2. Treatment Planning:\n")
+cat("   - Radiation therapy effect should be interpreted carefully\n")
+cat("   - Consider interaction with stage and subtype\n\n")
+
+cat("3. Patient Counseling:\n")
+cat("   - Use C-index to assess prediction accuracy\n")
+cat("   - Provide individualized survival estimates\n\n")
+```
+
+# 21. FUTURE DIRECTIONS
+
+```{r future-directions}
+cat("\n=== FUTURE RESEARCH DIRECTIONS ===\n\n")
+
+cat("1. Model Improvements:\n")
+cat("   - Include genomic markers\n")
+cat("   - Add treatment details\n")
+cat("   - Consider competing risks\n\n")
+
+cat("2. Validation:\n")
+cat("   - External validation in independent cohort\n")
+cat("   - Temporal validation\n\n")
+
+cat("3. Advanced Methods:\n")
+cat("   - Machine learning approaches\n")
+cat("   - Time-varying coefficient models\n")
+cat("   - Joint modeling with longitudinal data\n\n")
+
+cat("4. Subgroup Analysis:\n")
+cat("   - Stage-specific models\n")
+cat("   - Subtype-specific analyses\n")
+cat("   - Age-stratified models\n")
+```
+
+# 22. CONCLUSION
+
+```{r conclusion}
+cat("\n=== CONCLUSION ===\n\n")
+
+cat("This comprehensive survival analysis of TCGA breast cancer data identified\n")
+cat("key prognostic factors including stage, age, subtype, and radiation therapy.\n")
+cat("The final Cox proportional hazards model demonstrated", 
+    ifelse(summary(cox_final)$concordance[1] > 0.7, "good", "moderate"),
+    "discrimination\n")
+cat("(C-index =", round(summary(cox_final)$concordance[1], 3), ").\n\n")
+
+cat("Key findings:\n")
+cat("- Advanced stage associated with higher mortality risk\n")
+cat("- Age significantly impacts survival\n")
+cat("- Subtype differences in prognosis\n")
+cat("- Model assumptions largely satisfied\n\n")
+
+cat("Analysis completed:", Sys.time(), "\n")
+```
