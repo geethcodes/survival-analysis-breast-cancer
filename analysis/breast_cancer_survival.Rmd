@@ -4,35 +4,13 @@ author: "GEETHANJALI KARUTURI"
 date: "`r Sys.Date()`"
 output: pdf_document
 ---
-```{r}
-```
-```{r}
 
-```
-
-
-```{r}
-```
-
-
-```{r}
-```
-
-
-```{r}
-```
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, 
                       fig.width = 10, fig.height = 6)
 ```
 
-```{r}
-options(repos = c(CRAN = "https://cloud.r-project.org"))
-
-install.packages("survminer")
-
-```
 
 
 ```{r load-libraries, message=FALSE, warning=FALSE}
@@ -54,7 +32,7 @@ library(dplyr)
 library(readr)
 library(dplyr)
 
-Brca <- read_csv("C:\\Users\\Geetha\\Downloads\\aplied stat\\BRCAdata.csv")
+Brca <- read_csv("data/BRCAdata.csv")
 
 cat("Dataset dimensions:", dim(Brca), "\n\n")
 cat("Column names:\n")
